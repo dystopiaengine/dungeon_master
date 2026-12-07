@@ -77,3 +77,16 @@ table.recap { width: 100%; border-collapse: collapse; margin: 8px 0 14px; }
 table.recap td, table.recap th { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: left; }
 .pts.pos { color: var(--good); } .pts.neg { color: var(--bad); }
 .big { font-size: 28px; font-weight: 800; color: var(--gold); }
+
+#topbar { gap: 16px; }
+#tutorial-btn { margin-left: auto; }
+#tutorial { position: fixed; z-index: 50; width: 320px; background: #fff8e6; color: #1b1622; border-radius: 10px; padding: 12px 14px; box-shadow: 0 10px 30px #000a; font-size: 14px; }
+#tutorial p { margin: 6px 0 10px; line-height: 1.45; }
+#tutorial .tut-head { display: flex; gap: 8px; align-items: baseline; font-size: 15px; }
+#tutorial .tut-count { color: #8a7a60; font-size: 12px; }
+#tutorial .tut-actions { display: flex; justify-content: space-between; align-items: center; }
+#tutorial .tut-skip { background: transparent; color: #6b5f78; border-color: #d8ccb4; }
+#tutorial .tut-wait { color: #b0306a; font-weight: 600; font-size: 13px; }
+.tut-target { outline: 3px solid var(--gold) !important; outline-offset: 2px; animation: tutpulse 1.2s ease-in-out infinite; }
+@keyframes tutpulse { 50% { outline-color: #ffd16655; } }
+@media (prefers-reduced-motion: reduce) { .tut-target { animation: none; } }

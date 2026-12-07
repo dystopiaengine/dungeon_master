@@ -18,6 +18,7 @@ import { scoreRun } from '../sim/scoring';
 import { runSim, TICKS_PER_SECOND } from '../sim/sim';
 import { MapScene, TILE } from './MapScene';
 import { Replay } from './replay';
+import { Tutorial } from './tutorial';
 
 // ---------------------------------------------------------------------------
 // State
@@ -34,6 +35,7 @@ let playing = false;
 let speed = 1;
 let tick = 0;
 let threat: string | null = null;
+let screen: 'none' | 'recap' | 'shop' | 'final' = 'none';
 
 const $ = (id: string) => document.getElementById(id)!;
 const left = $('left');
@@ -471,14 +473,16 @@ function showRecap(): void {
     </div>
     <div class="row"><button id="btn-rewatch">↺ Watch again</button><button id="btn-continue" class="primary">Continue</button></div>`;
   overlay.hidden = false;
+  screen = 'recap';
   renderStats();
-  $('btn-rewatch').addEventListener('click', () => { overlay.hidden = true; tick = 0; playing = true; renderWatchRight(); });
+  $('btn-rewatch').addEventListener('click', () => { overlay.hidden = true; screen = 'none'; tick = 0; playing = true; renderWatchRight(); });
   $('btn-continue').addEventListener('click', () => (isSeasonOver(season) ? showFinal() : showShop()));
 }
 
 function showShop(): void {
   const lockedDefs = [...MOBS, ...TRAPS, ...LOOT].filter((d) => !season.unlocked.includes(d.id));
   const survivors = season.roster;
+  screen = 'shop';
   overlay.innerHTML = `
     <h1>Between episodes</h1>
     <div class="muted">Spend Essence on new toys. Your floor carries over to the next episode, and the budget grows to ${budgetFor(season.episode)} BP.</div>
@@ -497,6 +501,7 @@ function showShop(): void {
 
 function showFinal(): void {
   const renewed = season.ratingsTotal >= CONTRACT_TARGET;
+  screen = 'final';
   overlay.innerHTML = `
     <h1>Season over</h1>
     <div class="big">${season.ratingsTotal} <span class="muted" style="font-size:14px">ratings of ${CONTRACT_TARGET} needed</span></div>
@@ -522,6 +527,7 @@ function backToBuild(): void {
   scene.floor = season.floor;
   scene.floorDirty = true;
   overlay.hidden = true;
+  screen = 'none';
   renderBuildLeft();
   renderBuildRight();
   renderStats();
@@ -555,3 +561,18 @@ window.addEventListener('keydown', (e) => {
 });
 
 backToBuild();
+
+const tutorial = new Tutorial(() => ({
+  phase,
+  screen,
+  tool,
+  trapCount: season.floor.traps.length,
+  threatRun: threat !== null,
+  overBudget: floorCost(season.floor).total > budgetFor(season.episode),
+}));
+const tutBtn = document.createElement('button');
+tutBtn.id = 'tutorial-btn';
+tutBtn.textContent = 'Tutorial';
+tutBtn.addEventListener('click', () => tutorial.begin());
+$('stats').before(tutBtn);
+tutorial.autoStart();
