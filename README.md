@@ -25,6 +25,9 @@ npm run balance -- 500 3   # 500 runs of episode 3: death rates, causes, ratings
 
 ## How to play
 
+A guided tutorial starts on your first visit and walks through one full episode. Replay it any time
+from the **Tutorial** button in the top bar.
+
 1. **Brief.** Read tonight's party (class, level, traits) and the sponsor objective.
 2. **Build.** Episode 1 starts with a starter floor. Drag to dig rooms, click to place mobs, traps,
    loot and the boss; right-click removes. Stay within the Build Point budget. *Estimate threat*
