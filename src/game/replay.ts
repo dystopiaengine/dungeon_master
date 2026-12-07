@@ -28,6 +28,9 @@ export interface ViewEntity {
   attackAt: number;
   attackTarget: string | null;
   items: number;
+  stunned: boolean;
+  frightened: boolean;
+  collapsed: boolean;
 }
 
 export interface LogLine { t: number; text: string; tone: Tone }
@@ -132,6 +135,7 @@ export class Replay {
           id: e.id, side: e.side, def: e.def, name: e.name, x: e.x, y: e.y, fromX: e.x, fromY: e.y,
           moveStart: e.t, moveDur: 0, hp: e.hp, maxHp: e.maxHp, alive: true, hidden: !!e.hidden,
           left: null, boss: !!e.boss, phase: 1, bubble: null, flashUntil: 0, attackAt: -99, attackTarget: null, items: 0,
+          stunned: false, frightened: false, collapsed: false,
         });
         break;
       case 'move':
@@ -164,6 +168,9 @@ export class Replay {
         break;
       case 'reveal':
         if (ent) ent.hidden = false;
+        break;
+      case 'status':
+        if (ent) ent[e.status] = e.on;
         break;
       case 'leave':
         if (ent) ent.left = e.how;

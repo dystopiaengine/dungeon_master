@@ -83,7 +83,7 @@ export function sponsorOf(s: Season): SponsorObjective {
 export function playEpisode(s: Season): EpisodeReport {
   const seed = hashSeed(s.seed, 'run', s.episode);
   const floor = cloneFloor(s.floor);
-  const result = runSim({ floor, party: s.party, seed });
+  const result = runSim({ floor, party: s.party, seed, episode: s.episode });
   const names: Record<string, string> = {};
   for (const e of result.events) if (e.type === 'spawn') names[e.id] = e.name;
   const ratings = scoreRun(result, names);

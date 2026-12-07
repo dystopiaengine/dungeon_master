@@ -236,9 +236,16 @@ export class MapScene extends Phaser.Scene {
       const flashing = tick < e.flashUntil;
       this.drawToken(`ent-${e.id}`, p.x, p.y, glyph, flashing ? '#ffffff' : color, {
         r: e.boss ? (e.phase === 2 ? 10 : 9) : 8,
-        alpha: e.hidden ? 0.35 : 1,
+        alpha: e.hidden ? 0.35 : e.collapsed ? 0.3 : 1,
         ring: e.side === 'adv' ? 0xffffff : e.boss ? 0xff0044 : undefined,
       });
+      // Status icons: stunned stars, frightened sweat drop.
+      const icons = (e.stunned ? '✦' : '') + (e.frightened ? '!' : '');
+      if (icons) {
+        this.text(`status-${e.id}`, this.cx(p.x) + 9, this.cy(p.y) - 9, icons, {
+          color: e.stunned ? '#ffe066' : '#9fd3ff', size: 10, depth: 30,
+        });
+      }
       // Attack lines
       if (tick - e.attackAt < 3 && e.attackTarget) {
         const tgt = r.entities.get(e.attackTarget);

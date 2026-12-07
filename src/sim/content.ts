@@ -15,12 +15,22 @@ export interface MobDef {
   hp: number; atk: number; def: number; dmg: [number, number]; armor: number; range: number;
   attackCooldown: number; moveCooldown: number; vision: number; behavior: Behavior;
   cost: number; upkeep: number; unlockCost: number; tags: string[]; flavor: string;
+  /** Each plain mob's special move. Numbers are guesses, tune with the balance harness. */
+  trick?: MobTrick;
+  trickText?: string;
 }
+
+export type MobTrick =
+  | { kind: 'kite'; every: number }
+  | { kind: 'heavyBlow'; every: number; stun: number; knockback: number }
+  | { kind: 'reassemble'; hpFraction: number; delay: number }
+  | { kind: 'swarm'; radius: number; atkPerAlly: number; maxBonus: number };
 
 export interface BossDef extends MobDef {
   phase2: {
     atHpFraction: number; atkBonus: number; dmgBonus: number;
     summon: string; summonCount: number; slamEvery: number; slamDmg: [number, number];
+    slamStunChance: number; slamStunTicks: number;
   };
 }
 

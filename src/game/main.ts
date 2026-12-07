@@ -16,6 +16,7 @@ import { displayName, type AdventurerSpec } from '../sim/party';
 import { hashSeed } from '../sim/rng';
 import { scoreRun } from '../sim/scoring';
 import { runSim, TICKS_PER_SECOND } from '../sim/sim';
+import { MOB_GROWTH } from '../sim/tuning';
 import { MapScene, TILE } from './MapScene';
 import { Replay } from './replay';
 import { Tutorial } from './tutorial';
@@ -78,7 +79,7 @@ function toolDefs(): { group: string; tools: ToolDef[] }[] {
     ] },
     { group: 'Mobs', tools: MOBS.map((m) => ({
       id: `mob:${m.id}`, label: m.name, glyph: m.glyph, color: m.color, cost: m.cost, unlockCost: m.unlockCost, locked: locked(m.id),
-      info: `${m.flavor}<br><span class="muted">${m.role}, ${m.hp} HP, ${m.dmg[0]}-${m.dmg[1]} dmg, range ${m.range}, default ${m.behavior}. Upkeep ${m.upkeep}.</span>`,
+      info: `${m.flavor}<br><span class="muted">${m.role}, ${m.hp} HP, ${m.dmg[0]}-${m.dmg[1]} dmg, range ${m.range}, default ${m.behavior}. Upkeep ${m.upkeep}.</span>${m.trickText ? `<br><b>${m.trickText}</b>` : ''}`,
     })) },
     { group: 'Traps', tools: TRAPS.map((t) => ({
       id: `trap:${t.id}`, label: t.name, glyph: t.glyph, color: t.color, cost: t.cost, unlockCost: t.unlockCost, locked: locked(t.id),
@@ -243,7 +244,7 @@ function renderStats(): void {
     ${phase === 'build' ? `<span class="stat">BP <b>${cost}</b> / ${budgetFor(season.episode)}</span>` : ''}`;
 }
 
-function advCard(a: AdventurerSpec, live?: { hp: number; maxHp: number; status: string; items: number }): string {
+function advCard(a: AdventurerSpec, live?: { hp: number; maxHp: number; status: string; items: number; effects?: string[] }): string {
   const cls = CLASS_BY_ID[a.cls];
   const hpPct = live ? Math.max(0, (100 * live.hp) / live.maxHp) : 100;
   const status = live?.status ?? '';
@@ -251,7 +252,8 @@ function advCard(a: AdventurerSpec, live?: { hp: number; maxHp: number; status: 
     <div class="token" style="background:${cls.color}">${cls.glyph}</div>
     <div>
       <div><b>${displayName(a)}</b> <span class="muted small">L${a.level} ${cls.name}</span>
-        ${status ? `<span class="status ${status}">${status.toUpperCase()}</span>` : ''}</div>
+        ${status ? `<span class="status ${status}">${status.toUpperCase()}</span>` : ''}
+        ${(live?.effects ?? []).map((s) => `<span class="status effect">${s.toUpperCase()}</span>`).join('')}</div>
       <div class="traits">${a.traits.map((t) => `<span title="${TRAIT_BY_ID[t].flavor}">${TRAIT_BY_ID[t].name}</span>`).join('')}
         ${a.survived ? `<span title="Survived ${a.survived} episode(s)">★ returning</span>` : ''}
         ${a.fears.length ? `<span title="Fears ${a.fears.map((f) => MOB_BY_ID[f]?.name ?? f).join(', ')}">scarred</span>` : ''}
@@ -267,6 +269,7 @@ function renderBuildLeft(): void {
   left.innerHTML = `
     <h2>Episode ${season.episode} brief</h2>
     <div class="small muted">The Syndicate announces tonight's contestants:</div>
+    ${season.episode > 1 ? `<div class="small muted">Monsters are level ${season.episode}: +${Math.round(100 * MOB_GROWTH.hpPerEpisode * (season.episode - 1))}% HP, +${MOB_GROWTH.atkPerEpisode * (season.episode - 1)} to hit.</div>` : ''}
     <div style="margin-top:6px">${season.party.map((a) => advCard(a)).join('')}</div>
     <div class="card sponsor"><b>Sponsor objective</b><br>${sponsor.text}<br><span class="muted small">+25 Essence and +5 ratings if met.</span></div>
     <h2>Build tools</h2>
@@ -334,7 +337,7 @@ function estimateThreat(): void {
     let boss = 0;
     let rating = 0;
     for (let i = 0; i < runs; i++) {
-      const r = runSim({ floor: season.floor, party: season.party, seed: hashSeed('threat', season.seed, season.episode, i) });
+      const r = runSim({ floor: season.floor, party: season.party, seed: hashSeed('threat', season.seed, season.episode, i), episode: season.episode });
       deaths += r.outcomes.filter((o) => o.result === 'died').length;
       advs += season.party.length;
       if (r.bossKilled) boss++;
@@ -428,11 +431,12 @@ function renderWatchLeft(): void {
   left.innerHTML = `<h2>The party</h2>${report.party.map((a) => {
     const e = replay!.entities.get(a.id);
     const status = !e ? '' : !e.alive ? 'died' : e.left ?? '';
-    return advCard(a, e ? { hp: e.hp, maxHp: e.maxHp, status, items: e.items } : undefined);
+    const effects = e && e.alive && !e.left ? [e.stunned && 'stunned', e.frightened && 'frightened'].filter((x): x is string => !!x) : [];
+    return advCard(a, e ? { hp: e.hp, maxHp: e.maxHp, status, items: e.items, effects } : undefined);
   }).join('')}
   <div class="card sponsor small"><b>Sponsor:</b> ${report.sponsor.text}</div>
   <h2>Legend</h2>
-  <div class="small muted">White ring: adventurer. Faded token: hidden ambusher. Dim trap: not yet found by the party. ✕: a corpse.</div>`;
+  <div class="small muted">White ring: adventurer. Faded token: hidden ambusher. Dim trap: not yet found by the party. ✕: a corpse. ✦: stunned. !: frightened. Faded bones: a skeleton about to reassemble.</div>`;
 }
 
 function escapeHtml(s: string): string {

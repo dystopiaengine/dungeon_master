@@ -2,5 +2,5 @@
   "hp": 75, "atk": 5, "def": 4, "dmg": [5, 9], "armor": 2, "range": 1,
   "attackCooldown": 12, "moveCooldown": 5, "vision": 6, "behavior": "guard",
   "cost": 30, "upkeep": 0, "unlockCost": 0, "tags": [],
-  "phase2": { "atHpFraction": 0.5, "atkBonus": 2, "dmgBonus": 2, "summon": "grunt", "summonCount": 2, "slamEvery": 40, "slamDmg": [4, 7] },
+  "phase2": { "atHpFraction": 0.5, "atkBonus": 2, "dmgBonus": 2, "summon": "grunt", "summonCount": 2, "slamEvery": 40, "slamDmg": [4, 7], "slamStunChance": 0.3, "slamStunTicks": 10 },
   "flavor": "Ruler of everything below the drain. Phase two involves screaming." }
