@@ -31,7 +31,8 @@ h3 { margin: 0 0 6px; font-size: 15px; }
 #stats { display: flex; gap: 18px; }
 #stats .stat b { color: var(--gold); }
 
-#layout { display: grid; grid-template-columns: 290px 640px 320px; gap: 12px; padding: 12px; justify-content: center; align-items: start; }
+#layout { display: flex; flex-wrap: wrap; gap: 12px; padding: 12px; justify-content: center; align-items: flex-start; }
+#left { width: 290px; } #right { width: 320px; } #stage { flex: none; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; height: 640px; overflow-y: auto; }
 #stage { position: relative; width: 640px; height: 640px; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
 #game canvas { display: block; }
