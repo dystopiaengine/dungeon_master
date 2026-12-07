@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dungeon Master: prototype</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <header id="topbar">
+      <div class="brand">DUNGEON MASTER <span class="sub">Abyssal Broadcasting Syndicate · prototype</span></div>
+      <div id="stats"></div>
+    </header>
+    <main id="layout">
+      <aside id="left" class="panel"></aside>
+      <section id="stage">
+        <div id="game"></div>
+        <div id="overlay" hidden></div>
+        <div id="tooltip" hidden></div>
+      </section>
+      <aside id="right" class="panel"></aside>
+    </main>
+    <script type="module" src="/src/game/main.ts"></script>
+  </body>
+</html>

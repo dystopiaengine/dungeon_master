@@ -1,0 +1,18 @@
+[
+  { "id": "bruiser", "name": "Bruiser", "glyph": "B", "color": "#ff6b6b",
+    "hp": 42, "mana": 0, "atk": 4, "def": 3, "dmg": [4, 8], "armor": 2, "range": 1,
+    "attackCooldown": 10, "moveCooldown": 4, "perception": 4, "vision": 5,
+    "ability": "taunt", "flavor": "Charges in, taunts, ignores small traps." },
+  { "id": "scout", "name": "Scout", "glyph": "S", "color": "#4dd4ac",
+    "hp": 26, "mana": 0, "atk": 5, "def": 5, "dmg": [3, 6], "armor": 1, "range": 1,
+    "attackCooldown": 7, "moveCooldown": 3, "perception": 12, "vision": 6,
+    "ability": "disarm", "flavor": "Detects traps, scouts ahead alone." },
+  { "id": "arcanist", "name": "Arcanist", "glyph": "A", "color": "#74a9ff",
+    "hp": 20, "mana": 30, "atk": 6, "def": 1, "dmg": [3, 5], "armor": 0, "range": 4,
+    "attackCooldown": 10, "moveCooldown": 4, "perception": 5, "vision": 5,
+    "ability": "firebolt", "flavor": "Burst damage, fragile, low mana means retreat." },
+  { "id": "medic", "name": "Medic", "glyph": "H", "color": "#f8f0a0",
+    "hp": 26, "mana": 40, "atk": 2, "def": 2, "dmg": [2, 4], "armor": 1, "range": 1,
+    "attackCooldown": 10, "moveCooldown": 4, "perception": 5, "vision": 5,
+    "ability": "heal", "flavor": "Heals, wants rest stops, panics when alone." }
+]

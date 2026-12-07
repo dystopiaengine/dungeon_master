@@ -1,0 +1,22 @@
+[
+  { "id": "spikes", "name": "Floor Spikes", "glyph": "^", "color": "#c0c0c0",
+    "dmg": [6, 10], "detectDC": 8, "rearmTicks": 60, "effect": "none", "radius": 0,
+    "small": true, "cost": 6, "upkeep": 1, "unlockCost": 0,
+    "flavor": "A classic. Pointy side up." },
+  { "id": "darts", "name": "Dart Wall", "glyph": "\"", "color": "#8fd18f",
+    "dmg": [3, 5], "detectDC": 10, "rearmTicks": 40, "effect": "poison", "radius": 0,
+    "small": true, "cost": 5, "upkeep": 1, "unlockCost": 0,
+    "flavor": "Mildly poisoned. Legally distinct from 'very poisoned'." },
+  { "id": "pit", "name": "Pit", "glyph": "o", "color": "#6d5a45",
+    "dmg": [5, 9], "detectDC": 12, "rearmTicks": 120, "effect": "stun", "radius": 0,
+    "small": false, "cost": 8, "upkeep": 1, "unlockCost": 20,
+    "flavor": "Twelve feet down. Climbing out takes a while and some dignity." },
+  { "id": "gas", "name": "Gas Vent", "glyph": "~", "color": "#b5d94a",
+    "dmg": [0, 0], "detectDC": 10, "rearmTicks": 150, "effect": "gas", "radius": 1,
+    "small": false, "cost": 10, "upkeep": 2, "unlockCost": 25,
+    "flavor": "Releases a cloud of 'atmosphere'. Highly flammable atmosphere." },
+  { "id": "alarm", "name": "Alarm Plate", "glyph": "!", "color": "#ffd43b",
+    "dmg": [0, 0], "detectDC": 14, "rearmTicks": 200, "effect": "alarm", "radius": 10,
+    "small": true, "cost": 4, "upkeep": 1, "unlockCost": 0,
+    "flavor": "Rings a bell. Everyone nearby comes to see who rang it." }
+]

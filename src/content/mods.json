@@ -1,0 +1,4 @@
+[
+  { "id": "dark", "name": "Dark", "code": 1, "color": "#000000", "cost": 0.5, "flavor": "Vision drops to 2 tiles. Ambushers love it." },
+  { "id": "flooded", "name": "Flooded", "code": 2, "color": "#2f6fb0", "cost": 0.5, "flavor": "Movement takes twice as long. Gas lingers." }
+]
