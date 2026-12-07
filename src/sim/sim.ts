@@ -5,6 +5,7 @@ import {
   BOSS, CLASS_BY_ID, LOOT_BY_ID, LOOTBOX_POOL, MOB_BY_ID, TRAIT_BY_ID, TRAP_BY_ID,
   type BossDef, type ClassDef, type ItemMods, type MobDef, type TraitDef, type TrapDef, type Behavior,
 } from './content';
+import { ADV_GROWTH, FRIGHT, MOB_GROWTH, MORALE_RECOVERY, SCOUT, TRAIT_CLAMP } from './tuning';
 import { FLOOR, idx, type FloorLayout, type Vec } from './floor';
 import { dijkstra, lineOfSight, pathTo } from './pathing';
 import { displayName, type AdventurerSpec } from './party';
@@ -29,7 +30,7 @@ export type SimEvent =
   | { t: number; type: 'gas'; x: number; y: number; radius: number; until: number }
   | { t: number; type: 'explosion'; x: number; y: number; by: string; radius: number }
   | { t: number; type: 'alert'; id: string; x: number; y: number }
-  | { t: number; type: 'reveal'; id: string }
+  | { t: number; type: 'reveal'; id: string; by?: string }
   | { t: number; type: 'loot'; id: string; loot: string; item: string }
   | { t: number; type: 'leave'; id: string; how: LeaveHow }
   | { t: number; type: 'say'; id: string; text: string }
@@ -39,7 +40,11 @@ export type SimEvent =
   | { t: number; type: 'heal'; id: string; target: string; amount: number }
   | { t: number; type: 'search'; id: string }
   | { t: number; type: 'taunt'; id: string }
+  | { t: number; type: 'status'; id: string; status: StatusKind; on: boolean }
+  | { t: number; type: 'trick'; id: string; trick: 'kite' | 'heavyBlow' | 'collapse' | 'reassemble' | 'swarm'; target?: string }
   | { t: number; type: 'end'; reason: string };
+
+export type StatusKind = 'stunned' | 'frightened' | 'collapsed';
 
 export interface Outcome {
   id: string;
@@ -68,6 +73,8 @@ export interface SimInput {
   party: AdventurerSpec[];
   seed: number;
   maxTicks?: number;
+  /** 1-based episode. Mobs and the boss grow stronger each episode after the first. */
+  episode?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -95,11 +102,12 @@ interface Entity {
   poison: number;
   burning: number;
   stun: number;
+  stunned: boolean; // a 'stunned' status event is open
   lastHitBy: string | null;
   lastMoveTick: number;
 }
 
-interface Weights { loot: number; flee: number; boss: number; search: number; regroup: number; detect: number }
+export interface Weights { loot: number; flee: number; boss: number; search: number; regroup: number; detect: number }
 
 interface Adv extends Entity {
   side: 'adv';
@@ -124,6 +132,7 @@ interface Adv extends Entity {
   kills: number;
   fearsSeen: Set<string>;
   lowBarked: boolean;
+  frightened: boolean;
 }
 
 interface Mob extends Entity {
@@ -140,6 +149,10 @@ interface Mob extends Entity {
   isBoss: boolean;
   phase: number;
   slamCd: number;
+  trickCd: number;
+  collapsed: boolean;
+  reassembled: boolean;
+  swarmAnnounced: boolean;
 }
 
 interface TrapState { id: string; def: TrapDef; x: number; y: number; armed: boolean; rearmAt: number; known: boolean; disarmed: boolean }
@@ -157,6 +170,9 @@ const BARKS: Record<string, string[]> = {
   fear: ['Not one of those again...', 'That is what got them last time.'],
   hurtByTrap: ['Ow! Who builds this stuff?!', 'My foot!', 'Rude!'],
   victory: ['Down goes the Monarch!', 'Ratings THAT, you cosmic vultures!'],
+  frightened: ['I want my mom.', 'Why did I sign the waiver?!', 'Nope nope nope nope.'],
+  disarm: ['Clipped the wire. You are welcome.', 'Spring removed. Nobody clap.', 'One less way to die.'],
+  ambush: ['Eyes up! Something on the ceiling!', 'I see you up there.'],
 };
 
 export function runSim(input: SimInput): SimResult {
@@ -187,11 +203,13 @@ class Simulation {
     this.f = input.floor;
     this.rng = new Rng(input.seed);
     this.maxTicks = input.maxTicks ?? DEFAULT_MAX_TICKS;
+    this.episode = Math.max(1, input.episode ?? 1);
     this.known = new Uint8Array(this.f.width * this.f.height);
     this.seed = input.seed;
     this.setup(input.party);
   }
   private readonly seed: number;
+  private readonly episode: number;
 
   // ----- setup -------------------------------------------------------------
 
@@ -221,13 +239,15 @@ class Simulation {
   }
 
   private addMob(id: string, def: MobDef, x: number, y: number, behavior: Behavior, isBoss: boolean): Mob {
+    const { hp, atk } = mobStats(def, this.episode);
     const m: Mob = {
-      id, side: 'mob', name: def.name, x, y, hp: def.hp, maxHp: def.hp, atk: def.atk, defense: def.def,
+      id, side: 'mob', name: def.name, x, y, hp, maxHp: hp, atk, defense: def.def,
       dmg: def.dmg, dmgBonus: 0, armor: def.armor, range: def.range, attackCd: def.attackCooldown,
       moveCd: def.moveCooldown, vision: def.vision, cooldown: this.rng.int(0, 5), alive: true,
-      poison: 0, burning: 0, stun: 0, lastHitBy: null, lastMoveTick: -99,
+      poison: 0, burning: 0, stun: 0, stunned: false, lastHitBy: null, lastMoveTick: -99,
       def, homeX: x, homeY: y, behavior, hidden: behavior === 'ambush', alerted: false, investigate: null,
       patrolTarget: null, lastSeenTick: -9999, isBoss, phase: 1, slamCd: 0,
+      trickCd: 0, collapsed: false, reassembled: false, swarmAnnounced: false,
     };
     this.mobs.push(m);
     this.emit({ type: 'spawn', id, side: 'mob', def: def.id, name: def.name, x, y, hp: m.hp, maxHp: m.maxHp, hidden: m.hidden, boss: isBoss || undefined });
@@ -253,17 +273,19 @@ class Simulation {
     const lvl = spec.level;
     const gear = spec.gear.map((g) => LOOT_BY_ID[g]?.mods ?? {});
     const sum = (k: keyof ItemMods) => gear.reduce((s, m) => s + (m[k] ?? 0), 0);
-    const maxHp = Math.round(cls.hp * (1 + 0.15 * (lvl - 1))) + sum('maxHp');
+    const up = lvl - 1;
+    const maxHp = Math.round(cls.hp * (1 + ADV_GROWTH.hpPerLevel * up)) + sum('maxHp');
     const a: Adv = {
       id: spec.id, side: 'adv', name: displayName(spec), x: pos.x, y: pos.y, hp: maxHp, maxHp,
-      atk: cls.atk + (lvl - 1) + sum('atk'), defense: cls.def + Math.floor((lvl - 1) / 2), dmg: cls.dmg,
-      dmgBonus: Math.floor((lvl - 1) / 2) + sum('dmg'), armor: cls.armor + sum('armor'), range: cls.range,
+      atk: cls.atk + Math.floor(up / ADV_GROWTH.atkEvery) + sum('atk'), defense: cls.def + Math.floor(up / ADV_GROWTH.defEvery), dmg: cls.dmg,
+      dmgBonus: Math.floor(up / ADV_GROWTH.dmgEvery) + sum('dmg'), armor: cls.armor + sum('armor'), range: cls.range,
       attackCd: cls.attackCooldown, moveCd: cls.moveCooldown, vision: cls.vision + sum('vision'),
-      cooldown: 0, alive: true, poison: 0, burning: 0, stun: 0, lastHitBy: null, lastMoveTick: -99,
+      cooldown: 0, alive: true, poison: 0, burning: 0, stun: 0, stunned: false, lastHitBy: null, lastMoveTick: -99,
       spec, cls, traits, w: combineWeights(traits), mana: cls.mana, maxMana: cls.mana,
       morale: clamp(70 + sum('morale'), 0, 100), perception: cls.perception + sum('perception'), inside: true,
       abilityCd: 0, items: [], minHpPct: 1, restTicks: 0, stepsSinceSearch: 0, lastAbandonTick: -9999,
       lastCombatTick: -9999, drain: sum('drain'), speed: sum('speed'), kills: 0, fearsSeen: new Set(), lowBarked: false,
+      frightened: false,
     };
     return a;
   }
@@ -333,6 +355,11 @@ class Simulation {
     const living = [...this.advs.filter((a) => a.alive && a.inside), ...this.mobs.filter((m) => m.alive)];
     for (const e of living) {
       if (e.stun > 0) e.stun--;
+      if (e.stun === 0 && e.stunned) {
+        e.stunned = false;
+        this.emit({ type: 'status', id: e.id, status: 'stunned', on: false });
+      }
+      if (e.side === 'mob' && (e as Mob).collapsed && e.stun === 0) this.reassemble(e as Mob);
       if (t % 10 !== 0) continue;
       if (e.poison > 0) { e.poison = Math.max(0, e.poison - 10); this.damage(e, 1, 'poison', e.lastHitBy); }
       if (e.alive && e.burning > 0) { e.burning = Math.max(0, e.burning - 10); this.damage(e, 2, 'burning', e.lastHitBy); }
@@ -342,16 +369,53 @@ class Simulation {
         if (a.drain && t % 30 === 0) this.damage(a, a.drain, 'Ring of Regret', null);
         if (a.maxMana && t % 20 === 0) a.mana = Math.min(a.maxMana, a.mana + 1);
         if (a.abilityCd > 0) a.abilityCd = Math.max(0, a.abilityCd - 10);
+        const r = MORALE_RECOVERY;
+        if (t - a.lastCombatTick > r.calmTicks && t % r.every === 0 && a.morale < r.cap) a.morale++;
+        this.updateFright(a);
       }
       if (e.side === 'mob') {
         const m = e as Mob;
         if (m.slamCd > 0) m.slamCd = Math.max(0, m.slamCd - 10);
+        if (m.trickCd > 0) m.trickCd = Math.max(0, m.trickCd - 10);
       }
     }
   }
 
   private inGas(x: number, y: number): GasCloud | undefined {
     return this.gas.find((g) => Math.max(Math.abs(g.x - x), Math.abs(g.y - y)) <= g.radius);
+  }
+
+  private setStun(e: Entity, ticks: number): void {
+    e.stun = Math.max(e.stun, ticks);
+    if (!e.stunned) {
+      e.stunned = true;
+      this.emit({ type: 'status', id: e.id, status: 'stunned', on: true });
+    }
+  }
+
+  /** Frightened when morale drops low; it clears once morale recovers. */
+  private updateFright(a: Adv): void {
+    if (!a.frightened && a.morale < FRIGHT.on) {
+      a.frightened = true;
+      this.emit({ type: 'status', id: a.id, status: 'frightened', on: true });
+      this.say(a, 'frightened');
+    } else if (a.frightened && a.morale > FRIGHT.off) {
+      a.frightened = false;
+      this.emit({ type: 'status', id: a.id, status: 'frightened', on: false });
+    }
+  }
+
+  /** A collapsed skeleton pulls itself back together. */
+  private reassemble(m: Mob): void {
+    const tr = m.def.trick;
+    m.collapsed = false;
+    m.hp = Math.max(1, Math.round(m.maxHp * (tr?.kind === 'reassemble' ? tr.hpFraction : 0.4)));
+    m.poison = 0;
+    m.burning = 0;
+    this.emit({ type: 'status', id: m.id, status: 'collapsed', on: false });
+    this.emit({ type: 'trick', id: m.id, trick: 'reassemble' });
+    this.emit({ type: 'hp', id: m.id, hp: m.hp, delta: m.hp, source: 'reassemble' });
+    m.cooldown = m.attackCd;
   }
 
   // ----- party plan --------------------------------------------------------
@@ -442,6 +506,35 @@ class Simulation {
       const p = detectChance(a.perception, trap.def.detectDC) * a.w.detect;
       if (this.rng.chance(p)) this.spotTrap(trap, a);
     }
+    // Scouts can spot ambushers before they drop.
+    if (a.cls.ability === 'disarm') {
+      for (const m of this.mobs) {
+        if (!m.alive || !m.hidden || chebyshev(m, a) > SCOUT.ambushRange || !this.canSee(a, m.x, m.y, r)) continue;
+        if (!this.rng.chance(detectChance(a.perception, SCOUT.ambushDC) * a.w.detect)) continue;
+        m.hidden = false;
+        m.alerted = true;
+        m.lastSeenTick = this.t;
+        this.emit({ type: 'reveal', id: m.id, by: a.id });
+        this.say(a, 'ambush');
+      }
+    }
+  }
+
+  /** Try to disarm a known trap. A fumble sets it off on the one trying. */
+  private tryDisarm(a: Adv, trap: TrapState): void {
+    const scout = a.cls.ability === 'disarm';
+    a.cooldown = 12;
+    if (this.rng.chance(scout ? SCOUT.disarmChance : 0.35)) {
+      trap.armed = false;
+      trap.disarmed = true;
+      this.emit({ type: 'trapDisarmed', trap: trap.id, by: a.id });
+      if (scout) {
+        a.morale = clamp(a.morale + SCOUT.disarmMorale, 0, 100);
+        if (this.rng.chance(0.5)) this.say(a, 'disarm');
+      }
+    } else {
+      this.triggerTrap(trap, a);
+    }
   }
 
   private spotTrap(trap: TrapState, a: Adv): void {
@@ -452,7 +545,7 @@ class Simulation {
 
   private visibleHostiles(a: Adv): Mob[] {
     const r = this.visionOf(a);
-    return this.mobs.filter((m) => m.alive && !m.hidden && this.canSee(a, m.x, m.y, r));
+    return this.mobs.filter((m) => m.alive && !m.hidden && !m.collapsed && this.canSee(a, m.x, m.y, r));
   }
 
   // ----- movement ----------------------------------------------------------
@@ -506,21 +599,9 @@ class Simulation {
     // A known, armed trap on the next tile: the scout disarms it, others try to hop over.
     if (a) {
       const trap = this.traps.find((t) => t.x === x && t.y === y && t.armed && t.known);
-      if (trap) {
-        const scout = a.cls.ability === 'disarm';
-        const reckless = a.traits.some((t) => t.id === 'reckless');
-        if (!reckless) {
-          const p = scout ? 0.8 : 0.35;
-          a.cooldown = 12;
-          if (this.rng.chance(p)) {
-            trap.armed = false;
-            trap.disarmed = true;
-            this.emit({ type: 'trapDisarmed', trap: trap.id, by: a.id });
-          } else {
-            this.triggerTrap(trap, a);
-          }
-          return true;
-        }
+      if (trap && !a.traits.some((t) => t.id === 'reckless')) {
+        this.tryDisarm(a, trap);
+        return true;
       }
     }
     const flooded = this.f.mods[next] === 2;
@@ -591,7 +672,7 @@ class Simulation {
     }
     if (!a.alive) return;
     if (d.effect === 'poison') a.poison = Math.max(a.poison, 50);
-    if (d.effect === 'stun') a.stun = Math.max(a.stun, 30);
+    if (d.effect === 'stun') this.setStun(a, 30);
     if (d.effect === 'gas') {
       const until = this.t + (this.f.mods[idx(this.f, trap.x, trap.y)] === 2 ? 140 : 70);
       this.gas.push({ x: trap.x, y: trap.y, radius: d.radius, until });
@@ -642,10 +723,14 @@ class Simulation {
 
   // ----- combat ------------------------------------------------------------
 
-  private attack(att: Entity, target: Entity, opts: { bonusAtk?: number; dmgMult?: number; spell?: string; dmg?: [number, number] } = {}): void {
+  /** Returns whether the attack hit. */
+  private attack(att: Entity, target: Entity, opts: { bonusAtk?: number; dmgMult?: number; spell?: string; dmg?: [number, number] } = {}): boolean {
     const ranged = chebyshev(att, target) > 1;
     const roll = this.rng.int(1, 20);
-    const hit = roll === 20 || (roll !== 1 && roll + att.atk + (opts.bonusAtk ?? 0) >= 10 + target.defense);
+    let bonus = opts.bonusAtk ?? 0;
+    if (att.side === 'adv' && (att as Adv).frightened) bonus -= FRIGHT.atkPenalty;
+    if (att.side === 'mob') bonus += this.swarmBonus(att as Mob);
+    const hit = roll === 20 || (roll !== 1 && roll + att.atk + bonus >= 10 + target.defense);
     const crit = roll === 20;
     this.lastProgress = this.t;
     this.emit({ type: 'attack', id: att.id, target: target.id, hit, crit: crit || undefined, ranged, spell: opts.spell });
@@ -656,7 +741,7 @@ class Simulation {
       m.alerted = true;
       m.lastSeenTick = this.t;
     }
-    if (!hit) return;
+    if (!hit) return false;
     const [lo, hi] = opts.dmg ?? att.dmg;
     let dmg = this.rng.int(lo, hi) + att.dmgBonus - target.armor;
     dmg = Math.max(1, Math.round(dmg * (opts.dmgMult ?? 1)));
@@ -668,6 +753,20 @@ class Simulation {
     if (target.alive && att.side === 'mob' && (att as Mob).def.tags.includes('poison')) target.poison = Math.max(target.poison, 40);
     if (target.alive && fire && this.rng.chance(0.35)) target.burning = Math.max(target.burning, 30);
     if (cloud) this.explode(cloud, att);
+    return true;
+  }
+
+  /** Goblin grunts hit more often in a pack. */
+  private swarmBonus(m: Mob): number {
+    const tr = m.def.trick;
+    if (tr?.kind !== 'swarm') return 0;
+    const pack = this.mobs.filter((o) => o !== m && o.alive && !o.collapsed && o.def.id === m.def.id && chebyshev(o, m) <= tr.radius).length;
+    const bonus = Math.min(tr.maxBonus, pack * tr.atkPerAlly);
+    if (bonus >= 2 && !m.swarmAnnounced) {
+      m.swarmAnnounced = true;
+      this.emit({ type: 'trick', id: m.id, trick: 'swarm' });
+    }
+    return bonus;
   }
 
   private explode(cloud: GasCloud, by: Entity): void {
@@ -686,6 +785,7 @@ class Simulation {
   /** Apply damage. `source` is a readable cause; `credit` is who gets the kill. */
   private damage(e: Entity, amount: number, source: string, credit: string | null): void {
     if (!e.alive) return;
+    if (e.side === 'mob' && (e as Mob).collapsed) return; // a pile of bones can't be hurt
     e.hp = Math.max(0, e.hp - amount);
     if (credit) e.lastHitBy = credit;
     this.emit({ type: 'hp', id: e.id, hp: e.hp, delta: -amount, source });
@@ -698,6 +798,19 @@ class Simulation {
     if (e.hp > 0) {
       if (e.side === 'mob') this.checkBossPhase(e as Mob);
       return;
+    }
+    if (e.side === 'mob') {
+      const m = e as Mob;
+      const tr = m.def.trick;
+      if (tr?.kind === 'reassemble' && !m.reassembled) {
+        // Falls apart, then pulls itself back together once.
+        m.reassembled = true;
+        m.collapsed = true;
+        m.stun = tr.delay;
+        this.emit({ type: 'trick', id: m.id, trick: 'collapse' });
+        this.emit({ type: 'status', id: m.id, status: 'collapsed', on: true });
+        return;
+      }
     }
     e.alive = false;
     const killer = credit ?? e.lastHitBy ?? undefined;
@@ -832,9 +945,19 @@ class Simulation {
         } });
       } else {
         const bossW = target.isBoss ? a.w.boss : 1;
-        options.push({ score: 40 * Math.min(1.5, bossW) * (a.cls.ability === 'heal' ? 0.6 : 1), act: () => {
+        options.push({ score: 40 * Math.min(1.5, bossW) * (a.cls.ability === 'heal' ? 0.6 : 1) * (a.frightened ? 0.5 : 1), act: () => {
           if (!this.moveToward(a, dmap, idx(this.f, target.x, target.y), true)) a.cooldown = 3;
         } });
+      }
+    }
+
+    // Frightened: hang back behind allies, or run if nobody is around.
+    if (a.frightened && hostiles.length) {
+      const allies = this.advs.filter((o) => o !== a && o.alive && o.inside && !o.frightened && chebyshev(o, a) <= 6);
+      if (!allies.length) {
+        options.push({ score: 65, act: () => this.goToExitOrEntrance(a, dmap, true) });
+      } else {
+        options.push({ score: 48, act: () => { if (!this.hangBack(a, hostiles, allies)) a.cooldown = 5; } });
       }
     }
 
@@ -882,6 +1005,27 @@ class Simulation {
     }
 
     if (!inFight) {
+      // Scouts go out of their way to disarm known traps nearby.
+      if (a.cls.ability === 'disarm' && this.plan !== 'retreat') {
+        let bestTrap: TrapState | null = null;
+        let bestD = Infinity;
+        for (const trap of this.traps) {
+          if (!trap.known || !trap.armed || chebyshev(trap, a) > SCOUT.disarmRange) continue;
+          const ti = idx(this.f, trap.x, trap.y);
+          let d = chebyshev(trap, a) <= 1 ? 0 : Infinity;
+          if (d) {
+            for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) d = Math.min(d, dmap.dist[ti + dx + dy * this.f.width] ?? Infinity);
+          }
+          if (d < bestD) { bestD = d; bestTrap = trap; }
+        }
+        if (bestTrap && isFinite(bestD)) {
+          const trap = bestTrap;
+          options.push({ score: SCOUT.disarmScore, act: () => {
+            if (chebyshev(trap, a) <= 1) this.tryDisarm(a, trap);
+            else if (!this.moveToward(a, dmap, idx(this.f, trap.x, trap.y), true)) a.cooldown = 3;
+          } });
+        }
+      }
       // Rest
       if (hpPct < 0.5 && a.restTicks < 300 && this.t - a.lastCombatTick > 40 && this.plan !== 'retreat') {
         const medicNear = this.advs.some((o) => o !== a && o.alive && o.inside && o.cls.ability === 'heal' && chebyshev(o, a) <= 5);
@@ -927,6 +1071,26 @@ class Simulation {
     for (const o of options) if (o.score > best.score) best = o;
     best.act();
     if (a.cooldown <= 0) a.cooldown = 2;
+  }
+
+  /** Step to a tile next to an ally that is farther from the nearest enemy. */
+  private hangBack(a: Adv, hostiles: Mob[], allies: Adv[]): boolean {
+    const danger = (x: number, y: number) => Math.min(...hostiles.map((h) => chebyshev(h, { x, y })));
+    const now = danger(a.x, a.y);
+    let best = -1;
+    let bestScore = now;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const x = a.x + dx;
+      const y = a.y + dy;
+      if (x < 0 || y < 0 || x >= this.f.width || y >= this.f.height) continue;
+      const i = idx(this.f, x, y);
+      if (this.f.tiles[i] !== FLOOR || !this.known[i] || this.occupiedBy(x, y, a)) continue;
+      if (!allies.some((o) => chebyshev(o, { x, y }) <= 3)) continue;
+      const d = danger(x, y);
+      if (d > bestScore) { bestScore = d; best = i; }
+    }
+    if (best < 0) return false;
+    return this.step(a, best);
   }
 
   private planScore(a: Adv): number {
@@ -1018,6 +1182,45 @@ class Simulation {
 
   // ----- mob AI ------------------------------------------------------------
 
+  /** Step to a free neighbouring tile that is farther from every adjacent adventurer. */
+  private kiteStep(m: Mob): boolean {
+    const near = this.advs.filter((a) => a.alive && a.inside && chebyshev(a, m) <= 3);
+    const closest = (x: number, y: number) => Math.min(...near.map((a) => chebyshev(a, { x, y })));
+    const now = closest(m.x, m.y);
+    let best: number | null = null;
+    let bestD = now;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const x = m.x + dx;
+      const y = m.y + dy;
+      if (x < 0 || y < 0 || x >= this.f.width || y >= this.f.height) continue;
+      const i = idx(this.f, x, y);
+      if (this.f.tiles[i] !== FLOOR || this.occupiedBy(x, y, m)) continue;
+      if (chebyshev({ x, y }, { x: m.homeX, y: m.homeY }) > 8) continue;
+      const d = closest(x, y);
+      if (d > bestD) { bestD = d; best = i; }
+    }
+    if (best === null) return false;
+    this.emit({ type: 'trick', id: m.id, trick: 'kite' });
+    return this.step(m, best);
+  }
+
+  /** Shove an adventurer one or more tiles straight away from the attacker, if there's room. */
+  private knockBack(att: Entity, target: Entity, tiles: number): void {
+    const dx = Math.sign(target.x - att.x);
+    const dy = Math.sign(target.y - att.y);
+    for (let k = 0; k < tiles && target.alive; k++) {
+      const x = target.x + dx;
+      const y = target.y + dy;
+      if (x < 0 || y < 0 || x >= this.f.width || y >= this.f.height) return;
+      if (this.f.tiles[idx(this.f, x, y)] !== FLOOR || this.occupiedBy(x, y, target)) return;
+      target.x = x;
+      target.y = y;
+      target.lastMoveTick = this.t;
+      this.emit({ type: 'move', id: target.id, x, y, dur: 3 });
+      if (target.side === 'adv' && (target as Adv).inside) this.onAdvEnter(target as Adv);
+    }
+  }
+
   private decideMob(m: Mob): void {
     if (m.hidden) { m.cooldown = 5; return; }
     const targets = this.advs.filter((a) => a.alive && a.inside && this.canSee(m, a.x, a.y, m.vision));
@@ -1037,13 +1240,32 @@ class Simulation {
         if (adj.length >= 1) {
           const p2 = (m.def as BossDef).phase2;
           m.slamCd = p2.slamEvery;
-          for (const a of adj) this.attack(m, a, { spell: 'slam', dmg: p2.slamDmg, bonusAtk: 2 });
+          for (const a of adj) {
+            if (this.attack(m, a, { spell: 'slam', dmg: p2.slamDmg, bonusAtk: 2 }) && a.alive && this.rng.chance(p2.slamStunChance)) {
+              this.setStun(a, p2.slamStunTicks);
+            }
+          }
           m.cooldown = m.attackCd;
           return;
         }
       }
+      const tr = m.def.trick;
+      // Archers step back out of melee instead of trading blows.
+      if (tr?.kind === 'kite' && d <= 1 && m.trickCd === 0 && this.kiteStep(m)) {
+        m.trickCd = tr.every;
+        return;
+      }
       if (d <= m.range && (d <= 1 || this.canSee(m, target.x, target.y, m.range))) {
-        this.attack(m, target);
+        if (tr?.kind === 'heavyBlow' && d <= 1 && m.trickCd === 0) {
+          m.trickCd = tr.every;
+          this.emit({ type: 'trick', id: m.id, trick: 'heavyBlow', target: target.id });
+          if (this.attack(m, target, { spell: 'heavyBlow' }) && target.alive) {
+            this.knockBack(m, target, tr.knockback);
+            if (target.alive) this.setStun(target, tr.stun);
+          }
+        } else {
+          this.attack(m, target);
+        }
         m.cooldown = m.attackCd;
         return;
       }
@@ -1116,13 +1338,25 @@ export function detectChance(perception: number, dc: number): number {
   return Math.min(0.9, r * r);
 }
 
-function combineWeights(traits: TraitDef[]): Weights {
-  const w: Weights = { loot: 1, flee: 1, boss: 1, search: 1, regroup: 1, detect: 1 };
-  for (const t of traits) {
-    w.loot *= t.loot; w.flee *= t.flee; w.boss *= t.boss;
-    w.search *= t.search; w.regroup *= t.regroup; w.detect *= t.detect;
+/**
+ * Combine trait weights additively (1 + the sum of each trait's offset from 1) and clamp,
+ * so two traits that push the same way can't stack into something useless.
+ */
+export function combineWeights(traits: TraitDef[]): Weights {
+  const keys = ['loot', 'flee', 'boss', 'search', 'regroup', 'detect'] as const;
+  const w = {} as Weights;
+  for (const k of keys) {
+    const v = 1 + traits.reduce((s, t) => s + (t[k] - 1), 0);
+    const [lo, hi] = k === 'flee' ? TRAIT_CLAMP.flee : k === 'search' ? TRAIT_CLAMP.search : TRAIT_CLAMP.other;
+    w[k] = clamp(v, lo, hi);
   }
   return w;
+}
+
+/** A mob's HP and attack after episode scaling. */
+export function mobStats(def: MobDef, episode: number): { hp: number; atk: number } {
+  const up = Math.max(0, episode - 1);
+  return { hp: Math.round(def.hp * (1 + MOB_GROWTH.hpPerEpisode * up)), atk: def.atk + MOB_GROWTH.atkPerEpisode * up };
 }
 
 function hashStr(s: string): number {

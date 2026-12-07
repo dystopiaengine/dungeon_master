@@ -50,6 +50,7 @@ h3 { margin: 0 0 6px; font-size: 15px; }
 .adv.dead { opacity: 0.5; }
 .status { font-size: 11px; font-weight: 600; }
 .status.died { color: var(--bad); } .status.escaped { color: var(--good); } .status.retreated, .status.timeout { color: var(--drama); }
+.status.effect { color: #ffe066; margin-left: 4px; }
 
 .palette { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 .palette button { text-align: left; padding: 4px 6px; font-size: 12px; display: flex; gap: 6px; align-items: center; }
